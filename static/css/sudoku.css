@@ -1,0 +1,428 @@
+:root {
+    /* Some breakpoints for window size */
+    --sd-breakpoint: 1400px;
+
+    --sd-cell-size: calc(100vw / 12); /* Adjust based on view width, max 9 cells + padding */
+    --sd-marking-size: calc(var(--sd-cell-size) / 3); /* Each marking is a third of a cell */
+    --sd-board-border-size: 5px;
+
+    /* full container size using cell size, padding, border */
+    --sd-container-size: calc(10 * var(--sd-cell-size) + 2 * var(--sd-board-border-size));
+
+    --sd-color: var(--thclfa-lighter-gray);
+    --sd-label-color: var(--thclfa-light);
+    --sd-value-color: var(--thclfa-gray-light);
+    --sd-background-color: var(--thclfa-darkest);
+    --sd-flash-color: var(--thclfa-purple);
+
+    --sd-cell-background-color: var(--thclfa-dark);
+    --sd-cell-border-color: var(--thclfa-darker);
+    --sd-box-border-color: var(--thclfa-darkest);
+    --sd-selected-color: var(--thclfa-gray-light);
+    --sd-selected-border-color: var(--thclfa-green-dark);
+    --sd-neighbour-color: var(--thclfa-gray-light);
+    --sd-neighbour-background-color: var(--thclfa-dark2);
+
+    --sd-error-color: var(--thclfa-light);
+    --sd-error-background-color: var(--thclfa-red);
+    --sd-error-neighbour-background-color: var(--thclfa-red-deep);
+
+    --sd-input-mode-color: red;
+}
+
+@media (min-width: 600px) {
+/* Adjust cell size on smaller resolutions */
+    :root {
+        --sd-cell-size: min(50px, calc(100vw / 12));
+        --sd-marking-size: calc(var(--sd-cell-size) / 3); /* Update marking size accordingly */
+    }
+}
+
+/* Container Alignment */
+.sudoku-app-container {
+    display: flex;
+    justify-content: space-between; /* Aligns children to each end */
+    align-items: start;
+    padding: 10px; /* Adds some padding around the containers */
+}
+
+.sudoku-app-left, .sudoku-app-right {
+    display: flex; /* Enables flexbox for inner alignment */
+    flex: 1; /* Each container takes equal amount of space */
+}
+
+.sudoku-app-left {
+    justify-content: flex-end; /* Aligns content to the left */
+    margin-right: 5px;
+}
+
+.sudoku-app-right {
+    justify-content: flex-start; /* Aligns content to the right */
+    margin-left: 5px;
+    position: relative;
+}
+
+@media (max-width: 1400px) {
+    /* On smaller windows stack the containers */
+    .sudoku-app-container {
+        flex-direction: column; /* Stacks the containers vertically on smaller screens */
+        align-items: center; /* Centers the items in the container when stacked */
+    }
+
+    .sudoku-app-left, .sudoku-app-right {
+        justify-content: center; /* Center-aligns the content in a vertical layout */
+        margin: auto;
+    }
+}
+
+#sudoku-container {
+    width: fit-content; /* Adjusts to the size of the Sudoku board */
+}
+
+#sudoku-container .button-group {
+    margin-top: 10px;
+    margin-bottom: 10px;
+}
+
+/* SUDOKU CONTROLS CSS */
+#sudoku-controls {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    padding: 15px;
+    border-radius: 10px;
+    background-color: var(--sd-background-color);
+    width: var(--sd-container-size);
+    height: var(--sd-container-size);
+    overflow: hidden;
+}
+
+.control-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.button-group {
+    display: flex;
+    gap: 10px;
+}
+
+.button-group button {
+    flex: 1;
+}
+
+.control-group label {
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: var(--sd-label-color);
+}
+
+.control-group select {
+    padding: 10px 12px;
+    background-color: var(--background-color);
+    color: var(--text-color);
+    border: 1px solid var(--sd-cell-border-color);
+    border-radius: 6px;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.control-group select:hover {
+    border-color: var(--sd-neighbour-background-color);
+}
+
+.control-group select:focus {
+    outline: none;
+    border-color: var(--sd-neighbour-background-color);
+    box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.1);
+}
+
+#sudoku-controls button {
+    padding: 12px 20px;
+    margin: 0;
+    color: #fff;
+    background-color: var(--sd-neighbour-background-color);
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 0.95rem;
+    transition: all 0.2s ease;
+}
+
+#sudoku-controls button:hover {
+    opacity: 0.85;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+#sudoku-controls button:active {
+    transform: translateY(0);
+}
+
+#sudoku-controls #sudoku-history {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--sd-cell-background-color);
+}
+
+#sudoku-controls #sudoku-history h6 {
+    margin: 0 0 8px 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--sd-label-color);
+}
+
+#sudoku-controls #sudoku-history ol {
+    flex: 1;
+    overflow-y: auto;
+    margin: 0;
+    padding: 8px 0;
+    list-style-position: inside;
+}
+
+#sudoku-controls #sudoku-history .step-item {
+    padding: 4px 8px;
+    margin-bottom: 2px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    list-style-position: inside;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--sd-color);
+}
+
+/* Board Styles */
+.sudoku-board {
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: calc(var(--sd-cell-size) / 2) repeat(9, var(--sd-cell-size));
+    grid-template-rows: calc(var(--sd-cell-size) / 2) repeat(9, var(--sd-cell-size));
+    gap: 0; /* Space between cells */
+    border: var(--sd-board-border-size) solid var(--sd-background-color); /* Optional: adds a border around the board */
+    color: var(--sd-color);
+    margin: auto; /* Center the board */
+    background-color: var(--sd-background-color);
+    border-radius: 10px;
+
+    width: var(--sd-container-size);
+    height: var(--sd-container-size);
+}
+
+/* Cell Styles */
+.sudoku-cell {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr); /* Three columns inside each cell */
+    grid-template-rows: repeat(3, 1fr); /* Three rows inside each cell */
+    cursor: pointer;
+    position: relative;
+    border: 1px solid var(--sd-cell-border-color);
+    background-color: var(--sd-cell-background-color);
+    margin: 0;
+    padding: 0;
+}
+
+/* Thicker right borders for every 3rd cell in a row, but not the 9th */
+.sudoku-cell:nth-child(10n+4), .sudoku-cell:nth-child(10n+7) {
+    border-right: 2px solid var(--sd-box-border-color);
+}
+
+/* Thicker bottom borders for the third row in each 3x3 box */
+.sudoku-cell:nth-child(n+31):nth-child(-n+40),
+.sudoku-cell:nth-child(n+61):nth-child(-n+70) {
+    border-bottom: 2px solid var(--sd-box-border-color);
+}
+
+/* Standard borders for the last column and bottom row */
+.sudoku-cell:nth-child(10n+4),
+.sudoku-cell:nth-last-child(-n+10+4) {
+    border-right: 2px solid var(--sd-box-border-color);
+    border-bottom: 2px solid var(--sd-box-border-color);
+}
+
+.sudoku-cell::before,
+.sudoku-cell::after {
+    content: '';
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    pointer-events: none; /* Ensure it doesn't interfere with cell interaction */
+}
+
+/* Board Values and Markings */
+.board-value {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /*color: var(--sd-value-color);*/
+    font-size: calc(var(--sd-cell-size) * 0.6);
+    font-weight: lighter;
+    z-index: 2;
+}
+
+.board-marks {
+    position: absolute;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    width: 100%;
+    height: 100%;
+}
+
+.sudoku-marking {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    font-size: calc(var(--sd-marking-size) * 0.8); /* Appropriate size for markings */
+    font-weight: lighter;
+    padding: 0;
+    margin: 0;
+    line-height: 1;
+}
+
+/* Label Styles */
+.sudoku-label {
+    box-sizing: border-box;
+    display: grid;
+    position: relative;
+    align-items: center;
+    justify-content: center;
+    font-size: 70%;
+    /*color: var(--sd-label-color); !* Customizable color *!*/
+}
+
+.sudoku-row-label {
+    width: calc(var(--sd-cell-size) / 2);
+    height: var(--sd-cell-size);
+}
+
+.sudoku-col-label {
+    width: var(--sd-cell-size);
+    height: calc(var(--sd-cell-size) / 2);
+}
+
+.sudoku-corner-label {
+    width: calc(var(--sd-cell-size) / 2);
+    height: calc(var(--sd-cell-size) / 2);
+}
+
+/* Selected Cells and neighbours */
+@keyframes sudokuCellFlash {
+    0% {
+        background-color: var(--sd-cell-flash-end-color);
+    }
+    15% {
+        background-color: var(--sd-flash-color);
+    }
+    100% {
+        background-color: var(--sd-cell-flash-end-color);
+    }
+}
+
+.sudoku-cell {
+    --sd-cell-flash-end-color: var(--sd-cell-background-color);
+}
+
+.sudoku-cell-flash {
+    animation: sudokuCellFlash 1000ms;
+}
+
+.sudoku-cell.sudoku-highlight {
+    --sd-cell-flash-end-color: var(--sd-neighbour-background-color);
+    /*color: var(--sd-neighbour-color);*/
+    background-color: var(--sd-neighbour-background-color);
+}
+
+.sudoku-cell.error {
+    color: var(--sd-error-color) !important;
+    background-color: var(--sd-error-background-color) !important;
+    /*border: 1px dot-dot-dash var(--sd-error-border-color) !important;*/
+}
+
+.sudoku-cell.error-neighbour {
+    color: var(--sd-error-color) !important;
+    background-color: var(--sd-error-neighbour-background-color) !important;
+}
+
+.sudoku-cell.step-changed {
+    background-color: var(--sd-flash-color);
+}
+
+.sudoku-marking.step-changed {
+    background-color: var(--sd-flash-color);
+    border-radius: 2px;
+}
+
+.border-container {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--sd-cell-size);
+    height: var(--sd-cell-size);
+    pointer-events: none; /* Ensure it doesn't interfere with cell interaction */
+    background-color: transparent;
+    z-index: 100;
+}
+
+.border-container .border {
+    position: absolute;
+    background-color: transparent;
+    border: none !important;
+}
+
+.border-container .top-border {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 1px;
+    background-color: var(--sd-selected-border-color);
+    border: none;
+}
+
+.border-container .bottom-border {
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 1px;
+    background-color: var(--sd-selected-border-color);
+    border: none;
+}
+
+.border-container .left-border {
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 100%;
+    background-color: var(--sd-selected-border-color);
+    border: none;
+}
+
+.border-container .right-border {
+    top: 0;
+    right: 0;
+    width: 1px;
+    height: 100%;
+    background-color: var(--sd-selected-border-color);
+    border: none;
+}
+

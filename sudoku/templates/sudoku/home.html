@@ -1,0 +1,615 @@
+
+{% extends 'base.html' %}
+{% load static %}
+
+{% block extra_head %}
+    <link rel="stylesheet" type="text/css" href="{% static 'css/sudoku.css' %}"/>
+{% endblock %}
+
+{% block content %}
+    <div class="container-fluid">
+        <h4 class="text-ofx-blue mb-4">
+            Sudoku Solver
+        </h4>
+        {# Primary Content #}
+        <div class="sudoku-app-container mb-2">
+            <div class="sudoku-app-left">
+                <div id="sudoku-container">
+                </div>
+            </div>
+            <div class="sudoku-app-right">
+                <div id="sudoku-controls">
+                    <div class="control-group">
+                        <select id="puzzle-select" onchange="loadSelectedPuzzle()">
+                            <option value="">Loading puzzles...</option>
+                        </select>
+                    </div>
+                    <div class="button-group">
+                        <button onclick="getHint()">Hint</button>
+                        <button onclick="solveBoard()">Solve</button>
+                        <button onclick="undoStep()">Undo</button>
+                        <button onclick="clearBoardAndSteps()">Clear</button>
+                    </div>
+                    <div id="sudoku-history">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+{% endblock %}
+
+{% block extra_body %}
+    <script>
+        const [VK_0, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57];
+        const [VK_W, VK_A, VK_S, VK_D] = [87, 65, 83, 68, 38];
+        const [VK_UP, VK_LEFT, VK_DOWN, VK_RIGHT] = [38, 37, 40, 39];
+        const [VK_Q, VK_E, VK_DEL, VK_TAB] = [81, 69, 46, 9]
+        const [VK_P, VK_B, VK_Z, VK_Y] = [80, 66, 90, 89];
+        const [VK_CTRL, VK_SHIFT, VK_ALT, VK_WINDOWS] = [17, 16, 18, 91]
+
+        class MarkingList extends Array {
+            serialize() {
+                return this.filter(marking => marking.enabled).map(marking => marking.number);
+            }
+        }
+
+        function flashElement(element) {
+            if (!element.classList.contains("sudoku-cell-flash")) {
+                element.classList.add("sudoku-cell-flash");
+                setTimeout(() => {
+                    element.classList.remove("sudoku-cell-flash");
+                }, 500);
+            }
+        }
+
+        class Marking {
+            constructor(number, cell) {
+                this.id = `${cell.id}M${number}`;
+                this.number = number;
+                this.cell = cell;
+                this.enabled = false;
+                this.initialize();
+            }
+
+            initialize() {
+                this.element = document.createElement('div');
+                this.element.id = this.id;
+                this.element.className = 'sudoku-marking';
+                this.element.tabIndex = -1;
+
+                this.cell.marksContainer.appendChild(this.element);
+                this.element.addEventListener('mouseenter', (event) => this.cell.sudoku.markingAtCursor = this);
+                this.element.addEventListener('mouseleave', (event) => this.cell.sudoku.markingAtCursor = null);
+                this.updateDisplay();
+            }
+
+            toggle() {
+                this.enabled = !this.enabled;
+                this.updateDisplay();
+                this.cell.sudoku.clearStepHighlights();
+            }
+
+            enable() {
+                this.enabled = true;
+                this.updateDisplay();
+            }
+
+            disable() {
+                this.enabled = false;
+                this.updateDisplay();
+            }
+
+            updateDisplay() {
+                this.element.textContent = this.enabled ? this.number : '';
+            }
+
+            flash = () => {
+                this.cell.sudoku.flashQueue.add(this.element);
+                this.cell.sudoku.scheduleFlash();
+            };
+        }
+
+        class Cell {
+            constructor(row, col, box, sudoku) {
+                this.id = row * sudoku.options.length + col;
+                this.row = row;
+                this.col = col;
+                this.box = box;
+                this.sudoku = sudoku;
+                this.value = null;
+                this.highlighted = false;
+                this.initialize();
+            }
+
+            initialize() {
+                this.element = document.createElement('div');
+                this.element.id = this.id;
+                this.element.className = 'sudoku-cell';
+                this.element.tabIndex = this.sudoku.interactive ? 1 : -1;
+
+                this.borderContainer = document.createElement('div');
+                this.borderContainer.className = 'border-container';
+                this.element.appendChild(this.borderContainer);
+
+                this.valueElement = document.createElement('div');
+                this.valueElement.className = 'board-value';
+                this.element.appendChild(this.valueElement);
+
+                this.marksContainer = document.createElement('div');
+                this.marksContainer.className = 'board-marks';
+                this.element.appendChild(this.marksContainer);
+
+                this.markings = new MarkingList();
+                for (let m = 1; m < this.sudoku.options.length + 1; m++) {
+                    this.markings.push(new Marking(m, this))
+                }
+
+                this.element.addEventListener('mouseenter', (event) => this.sudoku.cellAtCursor = this);
+                this.element.addEventListener('mouseleave', (event) => this.sudoku.cellAtCursor = null);
+                this.sudoku.board.appendChild(this.element);
+            }
+
+            getNeighbours() { return this.sudoku.getNeighbors(this); }
+            serialize() { return {[this.id]: this.value || this.markings.serialize()}; }
+
+            setValue(value, animateValue = true, animateReduction = true) {
+                if (animateValue && this.value !== value) {
+                    this.flash();
+                    this.sudoku.clearStepHighlights();
+                }
+                this.value = value;
+                this.valueElement.textContent = value;
+                if (value) {
+                    this.setMarkings([], false);
+                    this.getNeighbours().forEach(neighbour => {
+                        neighbour.disableMarkings([value], animateReduction)
+                    });
+                }
+                this.updateDisplay();
+            }
+
+            getMarking(mark) { return this.markings[mark-1]; }
+
+            setMarkings(marks=[], animate = true) {
+                let hasChanged = false;
+                this.markings.forEach(marking => {
+                    const setState = !!marks.includes(marking.number);
+                    if (setState !== marking.enabled) {
+                        hasChanged = true;
+                        if (animate) marking.flash();
+                        marking.enabled = setState;
+                    }
+                });
+                if (hasChanged) this.updateDisplay();
+            }
+
+            toggleMarkings(marks, enabled, animate = true) {
+                let hasChanged = false;
+                this.markings.forEach(marking => {
+                    if (marks.includes(marking.number) && marking.enabled !== enabled) {
+                        hasChanged = true;
+                        if (animate) marking.flash();
+                        marking.enabled = enabled;
+                    }
+                });
+                if (hasChanged) {
+                    this.updateDisplay();
+                    this.sudoku.isValid();
+                }
+            }
+
+            disableMarkings(marks, animate = true) { this.toggleMarkings(marks, false, animate); }
+            enableMarkings(marks, animate = true) { this.toggleMarkings(marks, true, animate); }
+            clearValue(animate = true) { this.setValue(null, animate); }
+            clearMarkings(animate = true) { this.setMarkings([], animate); }
+            clear(animate = true) { this.clearValue(animate); this.clearMarkings(animate); }
+            getMarkingsAsList() { return this.markings.filter(marking => marking.enabled).map(marking => marking.number); }
+
+            select() {
+                if (this.isSelected()) return;
+                this.borderContainer.innerHTML = '';
+                this.sudoku.selectedCells.push(this);
+                this.sudoku.updateSelectionBorders();
+            }
+
+            deselect() {
+                if (!this.isSelected()) return;
+                const index = this.sudoku.selectedCells.indexOf(this);
+                this.borderContainer.innerHTML = '';
+                this.sudoku.selectedCells.splice(index, 1);
+                this.sudoku.updateSelectionBorders();
+            }
+
+            highlight() { this.highlighted = true; this.element.classList.add('sudoku-highlight'); }
+            unHighlight() { this.highlighted = false; this.element.classList.remove('sudoku-highlight'); }
+            isSelected = () => this.sudoku.selectedCells.includes(this);
+            flash = () => { this.sudoku.flashQueue.add(this.element); this.sudoku.scheduleFlash(); };
+
+            updateDisplay() {
+                if (this.value) {
+                    this.valueElement.textContent = this.value;
+                    this.valueElement.style.display = 'flex';
+                    this.marksContainer.style.display = 'none';
+                } else {
+                    this.valueElement.textContent = '';
+                    this.valueElement.style.display = 'none';
+                    this.marksContainer.style.display = 'grid';
+                }
+                this.markings.forEach(marking => marking.updateDisplay());
+            }
+        }
+
+        let boardCount = 0;
+
+        class Sudoku {
+            constructor(selector, options) {
+                this.selector = selector;
+                this.id = `B${boardCount++}`;
+                const defaults = {length: 9, boxSize: 3, interactive: true};
+                this.options = Object.assign({}, defaults, options);
+                this.cells = [];
+                this.history = [];
+                this.selectedCells = [];
+                this.cellAtCursor = null;
+                this.markingAtCursor = null;
+                this.inputMode = null;
+                this.flashQueue = new Set();
+                this.flashScheduled = false;
+                this.initializeBoard();
+                this.toggleInputMode();
+            }
+
+            scheduleFlash() {
+                if (this.flashScheduled) return;
+                this.flashScheduled = true;
+                requestAnimationFrame(() => {
+                    this.flashQueue.forEach(element => flashElement(element));
+                    this.flashQueue.clear();
+                    this.flashScheduled = false;
+                });
+            }
+
+            toggleInputMode(mode=null) {
+                if (mode === null) {
+                    this.inputMode = this.inputMode === 'value' ? 'marking' : 'value';
+                } else {
+                    this.inputMode = mode;
+                }
+                const root = document.documentElement;
+                let colour = '';
+                if (this.inputMode === 'value') {
+                    colour = getComputedStyle(root).getPropertyValue('--sd-input-mode-values').trim();
+                } else {
+                    colour = getComputedStyle(root).getPropertyValue('--sd-input-mode-markings').trim();
+                }
+                root.style.setProperty('--sd-selected-border-color', colour);
+            }
+
+            getCell(row, col) {
+                if (row < 0 || row >= 9 || col < 0 || col >= 9) return null;
+                return this.cells[row * 9 + col];
+            }
+
+            updateSelectionBorders() {
+                this.selectedCells.forEach(cell => {
+                    const row = cell.row;
+                    const col = cell.col;
+                    const topCell = this.getCell(row - 1, col);
+                    const bottomCell = this.getCell(row + 1, col);
+                    const leftCell = this.getCell(row, col - 1);
+                    const rightCell = this.getCell(row, col + 1);
+                    const borderContainer = cell.borderContainer;
+                    borderContainer.innerHTML = '';
+                    if (!topCell || !this.selectedCells.includes(topCell)) {
+                        const topBorder = document.createElement('div');
+                        topBorder.classList.add('border', 'top-border');
+                        borderContainer.appendChild(topBorder);
+                    }
+                    if (!bottomCell || !this.selectedCells.includes(bottomCell)) {
+                        const bottomBorder = document.createElement('div');
+                        bottomBorder.classList.add('border', 'bottom-border');
+                        borderContainer.appendChild(bottomBorder);
+                    }
+                    if (!leftCell || !this.selectedCells.includes(leftCell)) {
+                        const leftBorder = document.createElement('div');
+                        leftBorder.classList.add('border', 'left-border');
+                        borderContainer.appendChild(leftBorder);
+                    }
+                    if (!rightCell || !this.selectedCells.includes(rightCell)) {
+                        const rightBorder = document.createElement('div');
+                        rightBorder.classList.add('border', 'right-border');
+                        borderContainer.appendChild(rightBorder);
+                    }
+                });
+            }
+
+            deselectSelectedCells() { while (this.selectedCells.length > 0) { this.selectedCells[0].deselect(); } }
+            clearSelectedCells(animate = true) { this.history.push(this.json()); this.selectedCells.forEach(cell => { cell.clear(animate); }) }
+
+            getNeighbors(cell) {
+                const neighbors = [];
+                this.cells.forEach(other => {
+                    if (other !== cell) {
+                        if (other.row === cell.row || other.col === cell.col || other.box === cell.box) {
+                            neighbors.push(other);
+                        }
+                    }
+                });
+                return neighbors;
+            }
+
+            highlightNeighbours(cell) {
+                const cellNeighbours = this.getNeighbors(cell);
+                this.cells.forEach(other => {
+                    if (other.highlighted) other.unHighlight()
+                    if (cellNeighbours.includes(other) || cell === other) other.highlight();
+                });
+            }
+
+            clear = (animate = true) => { this.clearStepHighlights(); this.cells.forEach((cell) => cell.clear(animate)); };
+            clearStepHighlights = () => {
+                this.cells.forEach(cell => {
+                    cell.element.classList.remove('step-changed');
+                    cell.markings.forEach(marking => marking.element.classList.remove('step-changed'));
+                });
+            };
+
+            undo() {
+                if (this.history.length) {
+                    this.loadJson(this.history.pop(), false);
+                    this.isValid();
+                }
+            }
+
+            loadJson(json, saveHistory = true, animate = true) {
+                this.clearStepHighlights();
+                if (saveHistory) this.history.push(this.json());
+
+                Object.entries(json).forEach(([i, data]) => {
+                    const currentCell = this.cells[i];
+                    if (Array.isArray(data)) {
+                        currentCell.setMarkings(data, animate);
+                        currentCell.setValue(null, animate, animate);
+                    } else if (data !== 0) {
+                        currentCell.setValue(data, animate, animate);
+                    } else {
+                        currentCell.setMarkings([], false);
+                        currentCell.setValue(null, animate, animate);
+                    }
+                });
+                this.isValid();
+            }
+
+            json() {
+                const boardData = {};
+                this.cells.forEach((cell, i) => {
+                    boardData[i] = cell.serialize()[i];
+                    if ((typeof boardData[i] === 'number' && boardData[i] === null) ||
+                        (Array.isArray(boardData[i]) && boardData[i].length === 0)) {
+                        delete boardData[i];
+                    }
+                });
+                return boardData;
+            }
+
+            updateDisplay() {
+                this.cells.forEach(cell => cell.updateDisplay());
+                this.isValid();
+            }
+
+            isValid() {
+                let boardValid = true;
+                const cellsWithErrors = new Set();
+                const cellsWithErrorNeighbour = new Set();
+                this.cells.forEach((cell) => {
+                    if (cell.value) {
+                        cell.getNeighbours().forEach((neighbour) => {
+                            if (neighbour.value && neighbour.value === cell.value) {
+                                cellsWithErrors.add(neighbour.id);
+                                boardValid = false;
+                            }
+                        });
+                    }
+                    const enabledMarkings = cell.markings.filter(m => m.enabled);
+                    if (enabledMarkings.length > 0) {
+                        cell.getNeighbours().forEach((neighbour) => {
+                            if (neighbour.value && enabledMarkings.some(m => m.number === neighbour.value)) {
+                                cellsWithErrors.add(cell.id);
+                                cellsWithErrorNeighbour.add(neighbour.id);
+                                boardValid = false;
+                            }
+                        });
+                    }
+                });
+                this.cells.forEach(cell => {
+                    const hasError = cellsWithErrors.has(cell.id);
+                    const hasErrorNeighbour = cellsWithErrorNeighbour.has(cell.id);
+                    const hadError = cell.element.classList.contains('error');
+                    const hadErrorNeighbour = cell.element.classList.contains('error-neighbour');
+                    if (hasError && !hadError) cell.element.classList.add('error');
+                    else if (!hasError && hadError) cell.element.classList.remove('error');
+                    if (hasErrorNeighbour && !hadErrorNeighbour) cell.element.classList.add('error-neighbour');
+                    else if (!hasErrorNeighbour && hadErrorNeighbour) cell.element.classList.remove('error-neighbour');
+                });
+                return boardValid;
+            }
+
+            handleMouseMove(event) {
+                if (this.isMouseDown && this.cellAtCursor) {
+                    if (!this.isDragging) {
+                        if (!event.shiftKey) this.deselectSelectedCells();
+                        this.isDragging = true;
+                    }
+                    this.cellAtCursor.select();
+                }
+                if (this.cellAtCursor) this.highlightNeighbours(this.cellAtCursor);
+            }
+
+            handleMouseDown(event) { this.isMouseDown = true; this.isDragging = false; }
+            handleMouseUp(event) { this.isMouseDown = false; }
+
+            handleMouseClick(event) {
+                if (this.isDragging || !this.cellAtCursor) return;
+                const cellIsSelected = this.cellAtCursor.isSelected();
+                const shiftKeyHeld = event.shiftKey;
+                if (shiftKeyHeld && cellIsSelected) { this.cellAtCursor.deselect(); return; }
+                if (shiftKeyHeld) { this.cellAtCursor.select(); return; }
+                if (!cellIsSelected || this.selectedCells.length > 1) {
+                    this.deselectSelectedCells();
+                    this.cellAtCursor.select();
+                    return;
+                }
+                if (this.markingAtCursor) { this.markingAtCursor.toggle(); this.isValid(); }
+            }
+
+            handleNumericInput(event) {
+                if (event.code.startsWith('Digit') && event.code.length === 6) {
+                    const number = parseInt(event.code.replace('Digit', ''));
+                    this.history.push(this.json());
+                    this.selectedCells.forEach(cell => {
+                        if (this.inputMode === 'value') {
+                            cell.setValue(number, false);
+                        } else if (this.inputMode === 'marking') {
+                            if (cell.value) return;
+                            if (event.ctrlKey) cell.disableMarkings([number], true);
+                            else cell.enableMarkings([number], true);
+                        }
+                    });
+                    this.isValid();
+                }
+            }
+
+            addKeyboardListener() {
+                const keys = ['ArrowUp', 'w', 'ArrowDown', 's', 'ArrowLeft', 'a', 'ArrowRight', 'd',
+                    '1', '2', '3', '4', '5', '6', '7', '8', '9', '!', '@', '#', '$', '%', '^', '&', '*', '(',
+                    'Delete', 'z', 'q', 'm', 'v', 'Escape'];
+                document.addEventListener('mousedown', (event) => this.handleMouseDown(event));
+                document.addEventListener('mouseup', (event) => this.handleMouseUp(event));
+                document.addEventListener('mousemove', (event) => this.handleMouseMove(event));
+                document.addEventListener('click', (event) => this.handleMouseClick(event));
+                document.addEventListener('keydown', (event) => {
+                    if (keys.includes(event.key) && this.selectedCells.length) {
+                        event.preventDefault();
+                        switch (event.key) {
+                            case 'Escape': this.deselectSelectedCells(); break;
+                            case 'Delete': this.clearSelectedCells(); break;
+                            case 'q': this.toggleInputMode(); break;
+                            case 'm': this.toggleInputMode('marking'); break;
+                            case 'v': this.toggleInputMode('value'); break;
+                            case 'z': this.undo(); break;
+                            default: this.handleNumericInput(event); break;
+                        }
+                    }
+                });
+            }
+
+            initializeBoard() {
+                this.board = document.createElement('div');
+                this.board.id = this.id;
+                this.board.className = 'sudoku-board';
+                for (let r = 0; r <= this.options.length; r++) {
+                    for (let c = 0; c <= this.options.length; c++) {
+                        if (r === 0 && c === 0) {
+                            let emptyLabel = document.createElement('div');
+                            emptyLabel.className = 'sudoku-label sudoku-corner-label';
+                            this.board.append(emptyLabel);
+                        } else if (r === 0) {
+                            let colLabel = document.createElement('div');
+                            colLabel.className = 'sudoku-label sudoku-col-label';
+                            colLabel.textContent = c.toString();
+                            this.board.append(colLabel);
+                        } else if (c === 0) {
+                            let rowLabel = document.createElement('div');
+                            rowLabel.className = 'sudoku-label sudoku-row-label';
+                            rowLabel.textContent = String.fromCharCode(64 + r);
+                            this.board.append(rowLabel);
+                        } else {
+                            let box = Math.floor((r - 1) / this.options.boxSize) * this.options.boxSize
+                                + Math.floor((c - 1) / this.options.boxSize);
+                            this.cells.push(new Cell(r - 1, c - 1, box, this));
+                        }
+                    }
+                }
+                this.selector.prepend(this.board);
+                this.addKeyboardListener();
+                this.updateDisplay();
+            }
+        }
+
+        let sudokuGame;
+
+        document.addEventListener('DOMContentLoaded', function () {
+            const sudokuContainer = document.querySelector('#sudoku-container');
+            sudokuGame = new Sudoku(sudokuContainer, {interactive: true});
+            loadPuzzleList();
+        });
+
+        function loadPuzzleList() {
+            fetch("{% url 'sudoku:list' %}", {
+                method: 'GET',
+                headers: {'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken()}
+            }).then(response => response.json()).then(json => {
+                if (json.status === 'success') {
+                    const select = document.getElementById('puzzle-select');
+                    select.innerHTML = '';
+                    json.data.forEach(puzzle => {
+                        const option = document.createElement('option');
+                        option.value = puzzle.id;
+                        option.textContent = puzzle.name;
+                        select.appendChild(option);
+                    });
+                    if (json.data.length > 0) {
+                        loadSelectedPuzzle(false);
+                    }
+                }
+            }).catch((error) => console.error('Error loading puzzles:', error));
+        }
+
+        function loadSelectedPuzzle(animate = true) {
+            const boardId = document.getElementById('puzzle-select').value;
+            if (!boardId) return;
+            fetch(`{% url 'sudoku:get' %}?id=${boardId}`, {
+                method: 'GET',
+                headers: {
+                    'Content-Type': 'application/json', 'X-CSRFToken': getCSRFToken()
+                }
+            }).then(response => response.json()).then(json => {
+                if (json.status === 'success' && json.data.board) {
+                    sudokuGame.loadJson(json.data.board, false, animate);
+                }
+            }).catch((error) => console.error('Error:', error));
+        }
+
+        function clearBoardAndSteps() {
+            sudokuGame.clear();
+        }
+
+        function undoStep() {
+            sudokuGame.undo();
+        }
+
+        function getBoard(url) {
+            fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCSRFToken()
+                },
+                body: JSON.stringify(sudokuGame.json())
+            }).then(response => response.json()).then(json => {
+                if (json.status === 'success' && json.data && json.data.board) {
+                    console.log(json);
+                    sudokuGame.loadJson(json.data.board, true, true);
+                }
+            }).catch((error) => console.error('Error:', error));
+        }
+
+        function getHint() {
+            getBoard("{% url 'sudoku:hint' %}");
+        }
+
+        function solveBoard() {
+            getBoard("{% url 'sudoku:solve' %}");
+        }
+    </script>
+{% endblock %}

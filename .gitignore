@@ -1,0 +1,14 @@
+venv/
+*.sqlite3
+.env
+__pycache__/
+.idea/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.DS_Store
+*.log
+media_root/
+static_root/
