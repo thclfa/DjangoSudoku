@@ -20,12 +20,14 @@ Earlier versions of the solver (from simple backtracking experiments through mor
 ## Running locally
 
 ```bash
-python -m venv venv
-source venv/bin/activate  # or venv\Scripts\activate on Windows
 pip install -r requirements.txt
+python manage.py makemigrations
 python manage.py migrate
+python manage.py load_boards  # loads boards.json into the database
 python manage.py runserver
 ```
+
+Then go to http://127.0.0.1:8000/
 
 ## Notes
 
